@@ -13,7 +13,7 @@ You do not install or sign in to the PFLabs CLI yourself. The first time Claude 
 ## Install
 
 ```bash
-claude plugin marketplace add git@gitlab.com:pflabs-group/pflabs-claude-plugins.git
+claude plugin marketplace add tech399/pflabs-claude-plugins
 claude plugin install pflabs@pflabs
 ```
 
@@ -22,7 +22,7 @@ For a whole team, commit this to the project's `.claude/settings.json`. Claude C
 ```json
 {
   "extraKnownMarketplaces": {
-    "pflabs": { "source": { "source": "git", "url": "git@gitlab.com:pflabs-group/pflabs-claude-plugins.git" }, "autoUpdate": true }
+    "pflabs": { "source": { "source": "github", "repo": "tech399/pflabs-claude-plugins" }, "autoUpdate": true }
   },
   "enabledPlugins": { "pflabs@pflabs": true }
 }
