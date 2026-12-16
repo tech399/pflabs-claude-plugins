@@ -1,0 +1,106 @@
+# The PFLabs Claude Code plugin repo holds only the plugin: instructions (.md), manifests
+# (.json) and scripts (.sh). Everyone who installs the plugin can read all of it.
+# So this file works as an allow-list: everything is ignored, then only those kinds of
+# files are let back in, and anything that looks like a credential is shut out again.
+# It is written by pflabs_cli/scripts/publish_claude_plugin.sh; edit it there, not here.
+
+# ---- 1. Ignore everything ...
+*
+
+# ---- 2. ... then let back in the folders and the plugin's own kinds of files
+!*/
+!.gitignore
+!*.md
+!*.json
+!*.sh
+# the PFLabs server address the plugin installs from (written from versions.json)
+!/plugin/skills/delegating-to-pflabs/server
+
+# ---- 3. Never, whatever the extension: credentials and keys
+.env
+.env.*
+*.env
+.envrc
+.netrc
+.git-credentials
+.npmrc
+.pypirc
+.pgpass
+*.pem
+*.key
+*.crt
+*.cer
+*.der
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.asc
+*.gpg
+*.kdbx
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+*credential*
+*credentials*
+*secret*
+*secrets*
+*token*
+*password*
+*passwd*
+*apikey*
+*api_key*
+*api-key*
+service-account*.json
+*-sa.json
+gcloud*.json
+auth.json
+tokens.json
+.pflabs/
+.claude/settings.local.json
+config.local.*
+*.local.json
+
+# ---- 4. Never: code, builds and data that are not the plugin
+*.py
+*.pyc
+__pycache__/
+*.js
+*.mjs
+*.cjs
+*.ts
+*.php
+*.go
+*.rb
+*.java
+*.jar
+*.whl
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+node_modules/
+.venv/
+venv/
+dist/
+build/
+*.log
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql
+*.csv
+
+# ---- 5. Never: editor and system leftovers
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+*.tmp

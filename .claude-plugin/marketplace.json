@@ -1,0 +1,17 @@
+{
+  "name": "pflabs",
+  "owner": {
+    "name": "PFLabs team"
+  },
+  "metadata": {
+    "description": "PFLabs' plugins for Claude Code: have the PFLabs CLI work as a worker under Claude."
+  },
+  "plugins": [
+    {
+      "name": "pflabs",
+      "source": "./plugin",
+      "description": "Have the PFLabs CLI do well-defined work as a worker while Claude briefs, watches, steers and reviews it, and reports PFLabs' problems back to the PFLabs team.",
+      "version": "0.3.0"
+    }
+  ]
+}

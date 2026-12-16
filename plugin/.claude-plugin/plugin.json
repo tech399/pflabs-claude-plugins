@@ -1,0 +1,8 @@
+{
+  "name": "pflabs",
+  "description": "Delegate well-defined work to the PFLabs CLI (an agent on PFLabs' own GPU) and review it: briefing, live alerts, steering through an inbox, review, and problem reports to the PFLabs team.",
+  "version": "0.3.0",
+  "author": {
+    "name": "PFLabs team"
+  }
+}
