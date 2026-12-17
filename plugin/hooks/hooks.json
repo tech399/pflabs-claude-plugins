@@ -1,11 +1,26 @@
 {
-  "description": "Tells Claude at the start of each session that PFLabs is here and the user wants work handed to it.",
+  "description": "Tells Claude at the start of each session that PFLabs is here, and has it decide on every message whether the work goes to PFLabs.",
   "hooks": {
     "SessionStart": [
       {
         "matcher": "startup|resume|clear|compact",
         "hooks": [
-          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"", "timeout": 10 }
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/prompt-check.sh\"",
+            "timeout": 10
+          }
         ]
       }
     ]

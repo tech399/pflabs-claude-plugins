@@ -301,6 +301,8 @@ watch() {  # watch <run-dir>: until the run ends (summary) or needs you; exits
 case "${1:-}" in
     --answer|--say|--stop)
         [ -d "${2:-}" ] || { echo "usage: run.sh $1 <run-dir> <text>" >&2; exit 2; }
+        # A line someone typed into the inbox without a newline would swallow ours ("2+2/stop").
+        if [ -s "$2/inbox" ] && [ -n "$(tail -c 1 "$2/inbox")" ]; then echo >> "$2/inbox"; fi
         case "$1" in
             --answer) printf '/answer %s\n' "${*:3}" >> "$2/inbox" ;;
             --say) printf '%s\n' "${*:3}" >> "$2/inbox" ;;
