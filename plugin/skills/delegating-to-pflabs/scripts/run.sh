@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
 # Run one PFLabs task, and come back only when it ends or needs you.
-#   run.sh <work-dir> <run-dir> <brief-file> [thread-id] [-- extra pflabs flags]
-#   run.sh --wait <run-dir>      wait again on a run already started
-# Call it in the background. It ends in one of two ways:
+#   run.sh <work-dir> <run-dir>/brief.md [thread-id] [-- extra pflabs flags]
+#        the brief's folder is the run dir, a new one per run, e.g. <work-dir>/.pflabs/<name>;
+#        .pflabs/ is kept out of git (.git/info/exclude)
+#   run.sh <work-dir> <run-dir> <brief-file> [thread-id] [-- ...]   the same, brief kept elsewhere
+#   run.sh --wait <run-dir>              wait again on a run already started
+#   run.sh --answer <run-dir> <text>     answer its question
+#   run.sh --say <run-dir> <text>        steer it (read at its next step)
+#   run.sh --stop <run-dir>              stop it
+# Call it in the background. It ends in one of three ways:
+#   ==== PFLABS PROGRESS ====    after 5, then 10, then every 15 minutes (PFLABS_CHECKIN_MIN sets
+#                                the first wait): what PFLabs did
+#                                since, for the user. PFLabs is still running; --wait again.
 #   ==== PFLABS NEEDS YOU ====   a question, a repeated failure, or a stall; PFLabs is still
 #                                running. Answer or steer (<run-dir>/inbox), then --wait again.
 #   ==== PFLABS RUN ENDED ====   the summary, and <run-dir>/pflabs.diff with what PFLabs changed.
+# While it waits it prints each PFLabs step (the user can watch the background task, or
+# `tail -f <run-dir>/progress.log`); the last block is also in <run-dir>/summary.txt.
 # PFLabs runs outside this script's process tree: if this script is stopped (a host's
 # limit on background commands), PFLabs goes on, and --wait picks it up again.
 set -u
 SELF="$0"
 #: Alerts worth waking you for. Failed or refused commands are in the summary; PFLabs is told
 #: why itself, and when it keeps failing, repeat_failure or errors_in_a_row comes.
-NEEDS_YOU='^PFLABS-ALERT (question|repeat_failure|errors_in_a_row|stalled) '
+NEEDS_YOU='^PFLABS-ALERT (question|repeat_failure|errors_in_a_row|repeating|stalled) '
 
 snapshot() {  # snapshot <work-dir> <file>: the work dir's files as a git tree id, in <file>
     # A copy of the repo's index, so the user's own index is never touched.
@@ -74,6 +85,8 @@ PY
     else
         echo "Not a git work dir: no diff saved; see files_changed in $RUN/result.json"
     fi
+    echo "Next: review it (Step 6), then send the report, once, before you answer the user:"
+    echo "  $(dirname "$SELF")/report.sh $RUN --title \"<task in a few words>\" --model <your model id> --task-kind <kind> --details \"<did it work, what you fixed>\""
 }
 
 needs_you() {  # needs_you <run-dir> <new alert lines>
@@ -115,6 +128,128 @@ PY
     echo "Then wait again, in the background: $SELF --wait $RUN"
 }
 
+progress() {  # progress <run-dir>: PFLabs' new steps as short lines, for the person watching
+    # Printed to this script's output (the user can open the background task to watch it) and to
+    # <run-dir>/progress.log. Not meant for Claude to read: the summary at the end is.
+    command -v python3 >/dev/null 2>&1 && [ -s "$1/events.jsonl" ] || return 0
+    python3 - "$1" <<'PY' | tee -a "$1/progress.log"
+import ast, json, os, sys, time
+run = sys.argv[1]
+events, state = os.path.join(run, "events.jsonl"), os.path.join(run, ".progress")
+try:
+    seen = json.load(open(state))
+except (OSError, ValueError):
+    seen = {"offset": 0, "start": None, "last_print": 0, "agents": {}, "last": ""}
+def clock(ts):
+    try:
+        t = time.mktime(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (TypeError, ValueError):
+        return "     "
+    seen["start"] = seen["start"] or t
+    s = int(t - seen["start"])
+    seen["now"] = s
+    return f"{s // 60:02d}:{s % 60:02d}"
+try:
+    WORK = open(os.path.join(run, "work_dir"), encoding="utf-8").read().strip().rstrip("/")
+except OSError:
+    WORK = ""
+def one(text, n=110):
+    text = " ".join(str(text).split())
+    if WORK:
+        text = text.replace(WORK + "/", "").replace(WORK, ".")
+    return text if len(text) <= n else text[: n - 1] + "\u2026"
+def short(path):
+    p = str(path)
+    parts = p.split("/")
+    return "/".join(parts[-3:]) if len(parts) > 3 else p
+def what(e):
+    args = e.get("args")
+    if isinstance(args, str):
+        try:
+            args = ast.literal_eval(args)
+        except (ValueError, SyntaxError):
+            args = {}
+    args = args if isinstance(args, dict) else {}
+    name = e.get("name") or e.get("shown") or "tool"
+    for key in ("command", "file_path", "path", "pattern", "query", "url", "task", "description"):
+        if args.get(key):
+            v = args[key]
+            if key not in ("file_path", "path"):
+                return f"{name} {one(v, 90)}"
+            # Which part of the file: lines, or seconds of a video or audio file.
+            part = ""
+            start, limit = args.get("offset") or 0, args.get("limit")
+            if isinstance(start, (int, float)) and (start or isinstance(limit, (int, float))):
+                if args.get("video") or args.get("audio"):
+                    end = f"{round(start + limit, 2)}s" if isinstance(limit, (int, float)) else "end"
+                    part = f" {start}s-{end}"
+                elif isinstance(limit, (int, float)):
+                    part = f" lines {start + 1}-{start + limit}"
+                else:
+                    part = f" from line {start + 1}"
+            return f"{name} {short(v)}{part}"
+    shown = e.get("shown")
+    return f"{name} {one(shown, 90)}" if shown and shown != name else str(name)
+out = []
+with open(events, encoding="utf-8", errors="replace") as f:
+    f.seek(seen["offset"])
+    for line in f:
+        if not line.endswith("\n"):
+            break
+        seen["offset"] += len(line.encode("utf-8"))
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        k, t = e.get("kind"), clock(e.get("ts"))
+        before = len(out)
+        agent = e.get("agent_id")
+        who = f"  [{seen['agents'].get(str(agent), 'subagent')}]" if agent not in (None, "None", "") else ""
+        if k == "start":
+            out.append(f"{t} PFLabs started: {one(e.get('task', ''), 90)}")
+        elif k == "tool_call":
+            if e.get("name") in ("read_background",):
+                continue
+            seen["last"] = what(e)
+            out.append(f"{t}{who} {seen['last']}")
+        elif k == "tool_result" and (e.get("status") not in ("success", None) or e.get("exit_code") not in (None, 0, "None", "0")):
+            code = e.get("exit_code")
+            out.append(f"{t}{who}   -> {e.get('status')}" + (f", exit {code}" if code not in (None, "None") else ""))
+        elif k == "text" and e.get("text"):
+            out.append(f"{t}{who} says: {one(e['text'])}")
+        elif k == "subagent_start":
+            label = one(e.get("said") or e.get("type") or "subagent", 50)
+            seen["agents"][str(e.get("agent_id"))] = label
+            out.append(f"{t} subagent started: {label}")
+        elif k == "subagent_step" and e.get("said"):
+            label = seen["agents"].get(str(e.get("agent_id")), "subagent")
+            out.append(f"{t}  [{one(label, 30)}] {one(e['said'], 90)}")
+        elif k == "subagent_end":
+            label = seen["agents"].get(str(e.get("agent_id")), "subagent")
+            out.append(f"{t} subagent finished: {one(label, 50)} ({e.get('status') or 'done'})")
+        elif k == "alert":
+            out.append(f"{t} ALERT {e.get('alert')}: {one(e.get('text', ''), 100)}")
+        elif k == "question":
+            out.append(f"{t} PFLabs asks: {one(e.get('question', ''), 120)}")
+        elif k in ("steer_read", "answer"):
+            out.append(f"{t} PFLabs read your message: {one(e.get('text', ''), 100)}")
+        elif k == "heartbeat" and seen.get("now", 0) - seen["last_print"] >= 120:
+            busy = e.get("tools_running") or []
+            n = e.get("subagents_running") or 0
+            doing = (f"running {', '.join(map(str, busy))}" if busy else
+                     f"{n} subagents working" if str(n) not in ("0", "None") else
+                     f"last step: {one(seen['last'], 70)}" if seen["last"] else "thinking")
+            out.append(f"{t} still working ({doing})")
+        elif k == "done":
+            out.append(f"{t} PFLabs finished: {e.get('status')}" + (f" ({one(e['error'], 80)})" if e.get("error") else ""))
+        if len(out) > before:
+            seen["last_print"] = seen.get("now", 0)
+if out:
+    print("\n".join(out), flush=True)
+json.dump(seen, open(state, "w"))
+PY
+}
+
 watch() {  # watch <run-dir>: until the run ends (summary) or needs you; exits
     local RUN="$1" PID="" i N SEEN NEW CODE
     for i in $(seq 1 100); do
@@ -122,35 +257,85 @@ watch() {  # watch <run-dir>: until the run ends (summary) or needs you; exits
     done
     if [ -z "$PID" ]; then echo "FAIL no PFLabs process was started in $RUN"; exit 2; fi
     trap 'echo "run.sh was stopped, but PFLabs is still running. To wait for it again, run in the background: $SELF --wait $RUN"; exit 143' TERM HUP INT
+    # Each check-in costs Claude a few steps: the first comes soon, then they space out
+    # (5, 10, 15, 15... min), so a long run does not cost more to watch than to do.
+    local CHECKIN="${PFLABS_CHECKIN_S:-$(( ${PFLABS_CHECKIN_MIN:-5} * 60 ))}" START; START="$(date +%s)"
+    local DONE_CHECKINS; DONE_CHECKINS="$(cat "$RUN/.checkins" 2>/dev/null)"; DONE_CHECKINS="${DONE_CHECKINS:-0}"
+    [ "$DONE_CHECKINS" -ge 2 ] && CHECKIN=$(( CHECKIN * 3 ))
+    [ "$DONE_CHECKINS" -eq 1 ] && CHECKIN=$(( CHECKIN * 2 ))
+    local FROM; FROM="$(wc -l < "$RUN/progress.log" 2>/dev/null || echo 0)"
     while kill -0 "$PID" 2>/dev/null; do
+        progress "$RUN"
         N="$(grep -cE "$NEEDS_YOU" "$RUN/stderr.log" 2>/dev/null)"; N="${N:-0}"
         SEEN="$(cat "$RUN/.alerts_reported" 2>/dev/null)"; SEEN="${SEEN:-0}"
         if [ "$N" -gt "$SEEN" ]; then
             NEW="$(grep -E "$NEEDS_YOU" "$RUN/stderr.log" | sed -n "$((SEEN + 1)),${N}p")"
             echo "$N" > "$RUN/.alerts_reported"
-            needs_you "$RUN" "$NEW"
+            needs_you "$RUN" "$NEW" | tee "$RUN/summary.txt"
             exit 3
+        fi
+        if [ "$CHECKIN" -gt 0 ] && [ $(( $(date +%s) - START )) -ge "$CHECKIN" ]; then
+            {   echo "==== PFLABS PROGRESS (it is still running) ===="
+                local NEWL; NEWL="$(tail -n +"$((FROM + 1))" "$RUN/progress.log" 2>/dev/null)"
+                if [ -n "$NEWL" ]; then
+                    printf '%s\n' "$NEWL" | grep -v ' still working (' | tail -n 6
+                    printf '%s\n' "$NEWL" | grep ' still working (' | tail -n 1
+                else
+                    echo "(no new steps since the last check)"
+                fi
+                echo "Tell the user in one line, then wait again, in the background: $SELF --wait $RUN"
+            } | tee "$RUN/summary.txt"
+            echo $(( DONE_CHECKINS + 1 )) > "$RUN/.checkins"
+            exit 4
         fi
         sleep 2
     done
     trap - TERM HUP INT
     for i in $(seq 1 50); do [ -s "$RUN/exit_code" ] && break; sleep 0.2; done
     CODE="$(cat "$RUN/exit_code" 2>/dev/null)"; CODE="${CODE:-1}"
-    summary "$RUN" "$CODE"
+    progress "$RUN"
+    summary "$RUN" "$CODE" | tee "$RUN/summary.txt"
     exit "$CODE"
 }
+
+case "${1:-}" in
+    --answer|--say|--stop)
+        [ -d "${2:-}" ] || { echo "usage: run.sh $1 <run-dir> <text>" >&2; exit 2; }
+        case "$1" in
+            --answer) printf '/answer %s\n' "${*:3}" >> "$2/inbox" ;;
+            --say) printf '%s\n' "${*:3}" >> "$2/inbox" ;;
+            --stop) echo /stop >> "$2/inbox" ;;
+        esac
+        echo "Written to $2/inbox. Now wait again, in the background: $SELF --wait $2"
+        exit 0 ;;
+esac
 
 if [ "${1:-}" = "--wait" ]; then
     [ -n "${2:-}" ] && [ -d "$2" ] || { echo "usage: run.sh --wait <run-dir>" >&2; exit 2; }
     watch "$(cd "$2" && pwd)"
 fi
 
-if [ $# -lt 3 ]; then
-    echo "usage: run.sh <work-dir> <run-dir> <brief-file> [thread-id] [-- extra pflabs flags]" >&2
-    echo "       run.sh --wait <run-dir>" >&2
+if [ $# -lt 2 ]; then
+    echo "usage: run.sh <work-dir> <brief-file> [thread-id] [-- extra pflabs flags]" >&2
+    echo "       run.sh --wait <run-dir> | --answer <run-dir> <text> | --say <run-dir> <text> | --stop <run-dir>" >&2
     exit 2
 fi
-WORK="$1"; RUN="$2"; BRIEF="$3"; shift 3
+WORK="$1"
+if [ -f "$2" ]; then
+    # The brief's folder is the run dir: inside the work dir (Claude Code may not write
+    # outside it), out of git, and known to Claude before the run starts.
+    BRIEF="$2"; RUN="$(dirname "$2")"; shift 2
+    [ -d "$WORK" ] || { echo "FAIL work dir not found: $WORK"; exit 2; }
+    EXCLUDE="$(git -C "$WORK" rev-parse --git-path info/exclude 2>/dev/null)"
+    if [ -n "$EXCLUDE" ]; then
+        case "$EXCLUDE" in /*) ;; *) EXCLUDE="$WORK/$EXCLUDE" ;; esac
+        mkdir -p "$(dirname "$EXCLUDE")"
+        grep -qxF '.pflabs/' "$EXCLUDE" 2>/dev/null || echo '.pflabs/' >> "$EXCLUDE"
+    fi
+else
+    [ $# -ge 3 ] || { echo "FAIL brief file not found: $2" >&2; exit 2; }
+    RUN="$2"; BRIEF="$3"; shift 3
+fi
 THREAD=""
 if [ $# -gt 0 ] && [ "$1" != "--" ]; then THREAD="$1"; shift; fi
 [ "${1:-}" = "--" ] && shift
@@ -162,6 +347,12 @@ PF="$(command -v pflabs 2>/dev/null)"
 [ -s "$BRIEF" ] || { echo "FAIL brief file is missing or empty: $BRIEF"; exit 2; }
 WORK="$(cd "$WORK" && pwd)"
 mkdir -p "$RUN" && RUN="$(cd "$RUN" && pwd)"
+BRIEF="$(cd "$(dirname "$BRIEF")" && pwd)/$(basename "$BRIEF")"
+if [ -e "$RUN/events.jsonl" ] || [ -e "$RUN/pid" ]; then
+    echo "FAIL $RUN was used by an earlier run. Write the brief to a new folder, e.g. $(dirname "$RUN")/$(basename "$RUN")-2/brief.md"
+    exit 2
+fi
+[ "$BRIEF" = "$RUN/brief.md" ] || cp "$BRIEF" "$RUN/brief.md"
 case "$SELF" in /*) ;; *) SELF="$(cd "$(dirname "$SELF")" && pwd)/$(basename "$SELF")" ;; esac
 
 EXTRA=("$@")
@@ -180,11 +371,14 @@ ARGS+=(-n "$(cat "$BRIEF")" --run-dir "$RUN")
 rm -f "$RUN/pid" "$RUN/exit_code" "$RUN/.alerts_reported" "$RUN/.base_tree" "$RUN/.pflabs_tree" "$RUN/pflabs.diff"
 echo "$WORK" > "$RUN/work_dir"
 snapshot "$WORK" "$RUN/.base_tree"
-echo "PFLabs started in $WORK; run files in $RUN"
+echo "PFLabs started in $WORK; run dir: $RUN"
 # Its own session, and not this script's child: a host that stops this script (and the
 # process group or tree under it) leaves PFLabs running to the end of its --timeout.
 # What PFLabs changed is taken as it ends, before anyone else edits the work dir.
+# No Python caches from PFLabs' test runs: they are not the work, and cleaning them up
+# cost a review step in most e2e runs (2026-12-16).
 INNER='self=$1; run=$2; work=$3; shift 3; echo $$ > "$run/pid"
+export PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS="${PYTEST_ADDOPTS:+$PYTEST_ADDOPTS }-p no:cacheprovider"
 cd "$work" || { echo 2 > "$run/exit_code"; exit 2; }
 "$@" > "$run/reply.txt" 2> "$run/stderr.log" < /dev/null; code=$?
 bash "$self" --snapshot "$work" "$run/.pflabs_tree"; echo $code > "$run/exit_code"'

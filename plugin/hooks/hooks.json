@@ -1,0 +1,13 @@
+{
+  "description": "Tells Claude at the start of each session that PFLabs is here and the user wants work handed to it.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}
