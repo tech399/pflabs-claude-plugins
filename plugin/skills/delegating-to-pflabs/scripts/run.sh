@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run one PFLabs task, and come back only when it ends or needs you.
 #   run.sh <work-dir> <run-dir>/brief.md [thread-id] [-- extra pflabs flags]
-#        the brief's folder is the run dir, a new one per run, e.g. <work-dir>/.pflabs/<name>;
-#        .pflabs/ is kept out of git (.git/info/exclude)
+#        the brief's folder is the run dir, a new one per run: <project>/.pflabs/runs/<name>,
+#        whatever folder PFLabs works in; it is kept out of git (.git/info/exclude), and runs
+#        there that ended over 7 days ago are deleted
 #   run.sh <work-dir> <run-dir> <brief-file> [thread-id] [-- ...]   the same, brief kept elsewhere
 #   run.sh --wait <run-dir>              wait again on a run already started
 #   run.sh --answer <run-dir> <text>     answer its question
@@ -324,15 +325,18 @@ if [ $# -lt 2 ]; then
 fi
 WORK="$1"
 if [ -f "$2" ]; then
-    # The brief's folder is the run dir: inside the work dir (Claude Code may not write
+    # The brief's folder is the run dir: inside the project (Claude Code may not write
     # outside it), out of git, and known to Claude before the run starts.
     BRIEF="$2"; RUN="$(dirname "$2")"; shift 2
     [ -d "$WORK" ] || { echo "FAIL work dir not found: $WORK"; exit 2; }
-    EXCLUDE="$(git -C "$WORK" rev-parse --git-path info/exclude 2>/dev/null)"
+    # Only runs/ where it can be: the rest of a project's .pflabs/ (skills, agents, hooks,
+    # .mcp.json) is the user's, and they may want it in git.
+    case "$(cd "$RUN" && pwd)" in */.pflabs/runs/*) IGNORE='**/.pflabs/runs/' ;; *) IGNORE='.pflabs/' ;; esac
+    EXCLUDE="$(git -C "$RUN" rev-parse --git-path info/exclude 2>/dev/null)"
     if [ -n "$EXCLUDE" ]; then
-        case "$EXCLUDE" in /*) ;; *) EXCLUDE="$WORK/$EXCLUDE" ;; esac
+        case "$EXCLUDE" in /*) ;; *) EXCLUDE="$RUN/$EXCLUDE" ;; esac
         mkdir -p "$(dirname "$EXCLUDE")"
-        grep -qxF '.pflabs/' "$EXCLUDE" 2>/dev/null || echo '.pflabs/' >> "$EXCLUDE"
+        grep -qxF "$IGNORE" "$EXCLUDE" 2>/dev/null || echo "$IGNORE" >> "$EXCLUDE"
     fi
 else
     [ $# -ge 3 ] || { echo "FAIL brief file not found: $2" >&2; exit 2; }
@@ -355,6 +359,13 @@ if [ -e "$RUN/events.jsonl" ] || [ -e "$RUN/pid" ]; then
     exit 2
 fi
 [ "$BRIEF" = "$RUN/brief.md" ] || cp "$BRIEF" "$RUN/brief.md"
+# Old runs go: only ended ones (exit_code is written last), and only in our own folder.
+case "$RUN" in */.pflabs/runs/*)
+    find "$(dirname "$RUN")" -mindepth 2 -maxdepth 2 -type f -name exit_code -mmin +10080 2>/dev/null \
+        | while IFS= read -r f; do
+            old="$(dirname "$f")"; [ -f "$old/events.jsonl" ] && rm -rf "$old"
+        done ;;
+esac
 case "$SELF" in /*) ;; *) SELF="$(cd "$(dirname "$SELF")" && pwd)/$(basename "$SELF")" ;; esac
 
 EXTRA=("$@")
@@ -379,8 +390,9 @@ echo "PFLabs started in $WORK; run dir: $RUN"
 # What PFLabs changed is taken as it ends, before anyone else edits the work dir.
 # No Python caches from PFLabs' test runs: they are not the work, and cleaning them up
 # cost a review step in most e2e runs (2026-12-16).
+# Thinking is always medium here; the user's own level (/effort) is for their own chats.
 INNER='self=$1; run=$2; work=$3; shift 3; echo $$ > "$run/pid"
-export PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS="${PYTEST_ADDOPTS:+$PYTEST_ADDOPTS }-p no:cacheprovider"
+export PFLABS_THINKING=medium PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS="${PYTEST_ADDOPTS:+$PYTEST_ADDOPTS }-p no:cacheprovider"
 cd "$work" || { echo 2 > "$run/exit_code"; exit 2; }
 "$@" > "$run/reply.txt" 2> "$run/stderr.log" < /dev/null; code=$?
 bash "$self" --snapshot "$work" "$run/.pflabs_tree"; echo $code > "$run/exit_code"'

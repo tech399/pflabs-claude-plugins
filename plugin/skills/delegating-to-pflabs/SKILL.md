@@ -38,7 +38,7 @@ If the user asked for PFLabs by name, delegate anyway. When you do it yourself, 
 
 ## Step 2. A place to work
 
-PFLabs works in the user's folder, as you would: no worktree, no copy. `run.sh` keeps what PFLabs changed apart from the user's own uncommitted work (`pflabs.diff`). Each run has a run dir of its own, `<work-dir>/.pflabs/<name>` (a new short name per run, e.g. `.pflabs/export-1`, then `.pflabs/export-2` for a second round); `.pflabs/` stays out of git, and inside the folder Claude Code lets you write to.
+PFLabs works in the user's folder, as you would: no worktree, no copy. `run.sh` keeps what PFLabs changed apart from the user's own uncommitted work (`pflabs.diff`). Each run has a run dir of its own, always `<project>/.pflabs/runs/<name>`: `<project>` is the folder this Claude Code session was started in, also when `<work-dir>` is a folder inside it. Use a new short name per run (`.pflabs/runs/export-1`, then `.pflabs/runs/export-2` for a second round). `run.sh` keeps these out of git and deletes runs that ended over 7 days ago.
 
 ## Step 3. The brief
 
@@ -72,6 +72,7 @@ ${CLAUDE_SKILL_DIR}/scripts/run.sh <work-dir> <run-dir>/brief.md [thread-id] [--
 ```
 
 - Bash with `run_in_background: true` and `timeout: 3900000` (longer than the run's 3600 s). No Monitor: the command itself ends when the run ends, when PFLabs needs you, or with a progress note for the user (after 5, 10, then every 15 minutes).
+- Thinking is always medium, whatever level the user chose for their own chats.
 - Flags: default `-S recommended --timeout 3600`. `recommended` is read-only (`ls`, `cat`, `grep`, `diff`...): no tests, no git, not even `cd`. Add what the task needs, including `cd`, e.g. `-- -S "recommended,cd,python,python3,pytest,git"`. Every part of a command must be on the list, named exactly: give both `python` and `python3` (or `node` and `npm`) when it may use either, `git` for its own diffs, `mkdir`/`rm` when it makes or cleans files. Redirects (`>`, `2>&1`) and a variable before a command (`PYTHONPATH=src pytest`) are refused, so write the "Done when" commands without them (`python -m pytest -o pythonpath=src`); text inside quotes is an argument. Never `env`, `bash`, `sh` or `xargs`: each runs any command. Never `-S all`.
 - Pass the thread id (from the last summary) to continue the same PFLabs conversation.
 
@@ -119,4 +120,5 @@ Short: what was done and by whom, where the change is, each run's status and wha
 
 - PFLabs never gets secrets, and never runs with `-S all`.
 - Never commit or push unless the user asked.
+- A run that ends `stopped` with "Cancelled on the server" did not finish: someone stopped it there, its worker was restarted, or the account ran out. Tell the user what it says, and continue the thread only when they want it.
 - A run that ends `error` with a connection error lost only its last turn: start one more round with the same thread id (a new run dir), briefed "Your last turn was cut off by a connection error. Go on from where you were." If that fails too, or `pflabs` stops working otherwise (sign-in expired, server down), stop and tell the user, with the run dir and thread id.

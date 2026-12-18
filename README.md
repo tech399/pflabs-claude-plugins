@@ -37,13 +37,13 @@ For a whole team, commit this to the project's `.claude/settings.json`. Claude C
 You can also ask in your own words ("have PFLabs do this"). Claude also uses it by itself for big, well-specified tasks. What happens:
 
 1. Claude sets PFLabs up: it installs or updates the CLI, and if you are not signed in, it gives you a sign-in link and waits until you approve it.
-2. It writes a brief. PFLabs works in your folder; its run files go to `.pflabs/` there, which git ignores.
-3. PFLabs runs in the background. You can keep talking to Claude meanwhile. Claude posts its progress after 5 and 10 minutes, then every 15; to watch every step, open the task in `/tasks`, or run `tail -f .pflabs/<run>/progress.log`.
+2. It writes a brief. PFLabs works in your folder; its run files go to `.pflabs/runs/` in your project, which git ignores.
+3. PFLabs runs in the background. You can keep talking to Claude meanwhile. Claude posts its progress after 5 and 10 minutes, then every 15; to watch every step, open the task in `/tasks`, or run `tail -f .pflabs/runs/<run>/progress.log`.
 4. If PFLabs asks a question or gets stuck, Claude answers it.
 5. When the run ends, Claude reviews the diff, runs the tests itself, and makes small fixes.
 6. You get a summary and the PFLabs thread id. `pflabs -r <thread>` continues that conversation.
 
-Each run keeps its files in its run dir, `.pflabs/<run>`: `brief.md`, `progress.log`, `events.jsonl`, `result.json`, `pflabs.diff`, `summary.txt`.
+Each run keeps its files in its run dir, `.pflabs/runs/<run>`: `brief.md`, `progress.log`, `events.jsonl`, `result.json`, `pflabs.diff`, `summary.txt`. A run that ended more than 7 days ago is deleted when the next one starts.
 
 ## Updates
 
